@@ -13,12 +13,17 @@ carga locales quedan fuera del proceso — ver courier_reconciliation.
 import os
 from datetime import datetime, timezone
 
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException, UploadFile
 from psycopg2.extras import execute_values
+from pydantic import BaseModel
 from sqlalchemy import text
 
 from app.database.connection import engine
+from app.services import courier_correo_cliente as correo_cliente
 from app.services import courier_duoplane
+from app.services import mailer
 from app.services import courier_parsers
 from app.services import courier_reconciliation as motor
 
@@ -37,7 +42,41 @@ def estado():
     scheduler (app.main), no del resultado de la conciliacion.
     """
     return {**motor.obtener_snapshot(),
+            "correos_enviados": correo_cliente.enviados_por_factura(),
             "refresh_seconds": int(os.getenv("REFRESH_SECONDS", "300"))}
+
+
+# --- Correo al cliente (estado del envio por factura comercial) -------------
+
+
+class CorreoClienteIn(BaseModel):
+    """destinatarios sobrescribe los de customers.email."""
+
+    destinatarios: Optional[list[str]] = None
+
+
+@router.get("/correo-cliente/{id_comercializadora}")
+def previsualizar_correo_cliente(id_comercializadora: int):
+    """Lo que se enviaria (asunto, HTML, destinatarios), sin enviarlo.
+    El mismo HTML es el que el frontend ofrece descargar como archivo."""
+    previa = correo_cliente.vista_previa(id_comercializadora)
+    if previa is None:
+        raise HTTPException(status_code=404, detail="Factura comercial no encontrada en Dartis")
+    return previa
+
+
+@router.post("/correo-cliente/{id_comercializadora}")
+def enviar_correo_cliente(id_comercializadora: int, payload: CorreoClienteIn):
+    try:
+        return correo_cliente.enviar(id_comercializadora, payload.destinatarios)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except mailer.CorreoNoConfigurado as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except mailer.CorreoNoEnviado as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @router.get("/discrepancias")

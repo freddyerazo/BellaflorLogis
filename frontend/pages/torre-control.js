@@ -167,7 +167,7 @@ function pintarTabla() {
       <td rowspan="${rowspan}" class="torre-dato-factura"><span class="torre-courier ${c.courier}">${c.courier}</span></td>
       <td rowspan="${rowspan}" class="torre-dato-factura" style="font-size:.76rem">${c.vendedor_cliente || "—"}</td>
       <td rowspan="${rowspan}" class="torre-dato-factura" style="font-size:.76rem">${c.empresa || "—"}</td>
-      <td rowspan="${rowspan}" class="torre-dato-factura"><b>${c.cliente || "—"}</b><br><span class="torre-mono" style="font-size:.72rem;color:#5d6b78">${c.id_comercializadora ?? c.factura}</span></td>
+      <td rowspan="${rowspan}" class="torre-dato-factura"><b>${c.cliente || "—"}</b><br><span class="torre-mono" style="font-size:.72rem;color:#5d6b78">${c.id_comercializadora ?? c.factura}</span>${botonCorreo(c)}</td>
       <td rowspan="${rowspan}" class="torre-dato-factura">${c.destinatario || "—"}</td>` : ""}
       <td class="torre-mono torre-tracking-cell">${f.tracking}</td>
       <td>${f.estadoHtml}</td>
@@ -182,6 +182,111 @@ function pintarTabla() {
     </tr>`).join("");
   }).join("");
 }
+
+// ---------- Correo al cliente (uno por factura comercial) ----------
+// Las filas NO EN DARTIS no tienen id_comercializadora: no hay de qué armar
+// el correo (ni tallos ni cliente de Dartis), así que no llevan botón.
+function botonCorreo(c) {
+  if (c.id_comercializadora == null) return "";
+  const env = (DATA.correos_enviados || {})[c.id_comercializadora];
+  const titulo = env
+    ? `Enviado el ${new Date(env.enviado_at).toLocaleString("es-EC")} a ${(env.destinatarios || []).join(", ")}`
+    : "Generar correo con tallos y estado courier";
+  return `<br><button type="button" class="torre-btn-correo ${env ? "enviado" : ""}" data-ic="${c.id_comercializadora}" title="${escAttr(titulo)}">${env ? "✓ Correo enviado" : "✉ Correo"}</button>`;
+}
+
+function escAttr(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+
+let correoActual = null;
+
+async function abrirCorreo(ic) {
+  const dlg = $("#dlgCorreo");
+  correoActual = null;
+  $("#correoTitulo").textContent = `Correo al cliente · Factura ${ic}`;
+  $("#correoMeta").textContent = "Generando…";
+  $("#correoAvisos").innerHTML = "";
+  $("#correoError").textContent = "";
+  $("#correoPara").value = "";
+  $("#correoPreview").srcdoc = "";
+  $("#correoEnviar").disabled = true;
+  $("#correoDescargar").disabled = true;
+  dlg.showModal();
+  try {
+    const p = await apiGet(`/torre-control/correo-cliente/${ic}`);
+    correoActual = p;
+    $("#correoMeta").textContent =
+      `${p.cliente} · ${p.pedidos.length} pedido(s) · ${p.total_tallos.toLocaleString("es-EC")} tallos · ` +
+      `${p.trackings.length} tracking(s) · Asunto: ${p.asunto} · ` +
+      `Sale desde: ${p.remitente ? `${p.remitente_nombre} <${p.remitente}>` : `cuenta ${p.cuenta === "LAHACIENDA" ? "La Hacienda" : "Bellaflor"} (sin configurar)`}`;
+    $("#correoPara").value = (p.destinatarios || []).join(", ");
+    const avisos = [];
+    if (!p.destinatarios.length) avisos.push(
+      `El cliente no tiene correo registrado. Escríbalo arriba para este envío, o cárguelo en la pestaña Clientes (campo Email) para que salga solo la próxima vez.`);
+    if (p.pedidos_sin_tracking.length) avisos.push(
+      `Pedido(s) sin tracking todavía en el manifiesto: ${p.pedidos_sin_tracking.join(", ")}.`);
+    if (p.trackings.some((t) => t.courier === "FEDEX")) avisos.push(
+      `El manifiesto de FedEx no trae estado: el correo dice "See tracking link" en esos trackings.`);
+    if (p.ultimo_envio) avisos.push(
+      `Ya se envió el ${new Date(p.ultimo_envio.enviado_at).toLocaleString("es-EC")} a ${p.ultimo_envio.destinatarios.join(", ")}.`);
+    const cuentaTxt = p.cuenta === "LAHACIENDA" ? "La Hacienda Flowers" : "Bellaflor";
+    if (!p.configurado) avisos.push(
+      `La cuenta remitente de ${cuentaTxt} no está configurada en el servidor ` +
+      `(variables GMAIL_*${p.cuenta === "BELLAFLOR" ? "" : "_" + p.cuenta}): solo se puede descargar el .html.`);
+    $("#correoAvisos").innerHTML = avisos.map((a) => `<p class="correo-aviso">${escAttr(a)}</p>`).join("");
+    $("#correoPreview").srcdoc = p.html;
+    $("#correoDescargar").disabled = false;
+    $("#correoEnviar").disabled = !p.configurado;
+  } catch (e) {
+    $("#correoMeta").textContent = "";
+    $("#correoError").textContent = `No se pudo generar el correo: ${e.message}`;
+  }
+}
+
+$("#cuerpo").addEventListener("click", (e) => {
+  const btn = e.target.closest(".torre-btn-correo");
+  if (btn) abrirCorreo(btn.dataset.ic);
+});
+
+$("#correoCerrar").addEventListener("click", () => $("#dlgCorreo").close());
+
+$("#correoDescargar").addEventListener("click", () => {
+  if (!correoActual) return;
+  const url = URL.createObjectURL(new Blob([correoActual.html], { type: "text/html;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = correoActual.nombre_archivo;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+$("#correoEnviar").addEventListener("click", async () => {
+  if (!correoActual) return;
+  const para = $("#correoPara").value.split(/[,;\s]+/).filter(Boolean);
+  if (!para.length) { $("#correoError").textContent = "Escriba al menos un destinatario."; return; }
+  if (!confirm(`¿Enviar el correo de la factura ${correoActual.id_comercializadora}\n` +
+               `desde: ${correoActual.remitente}\na:\n${para.join("\n")}?`)) return;
+  const btn = $("#correoEnviar");
+  btn.disabled = true;
+  btn.textContent = "Enviando…";
+  $("#correoError").textContent = "";
+  try {
+    const r = await apiPost(`/torre-control/correo-cliente/${correoActual.id_comercializadora}`, { destinatarios: para });
+    DATA.correos_enviados = DATA.correos_enviados || {};
+    DATA.correos_enviados[r.id_comercializadora] = { enviado_at: r.enviado_at, destinatarios: r.destinatarios };
+    $("#dlgCorreo").close();
+    mostrarResultado(`Correo de la factura ${r.id_comercializadora} enviado a ${r.destinatarios.join(", ")}.`);
+    pintarTabla();
+  } catch (e) {
+    $("#correoError").textContent = `No se pudo enviar: ${e.message}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Enviar por correo";
+  }
+});
 
 function fechaISO(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

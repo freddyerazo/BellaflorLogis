@@ -23,6 +23,17 @@ Antes hay que crear el cliente OAuth en Google Cloud Console:
 El script abre el navegador, pide autorizacion y escupe las tres lineas
 que van en backend/.env. El unico permiso que solicita es gmail.send:
 permite enviar, NO leer el buzon.
+
+Varias cuentas remitentes (ver app/services/mailer.py): pasar el nombre de
+la cuenta como argumento para que las lineas salgan con su sufijo, e
+iniciar sesion en el navegador con ESA cuenta:
+
+    python scripts/gmail_autorizar.py              # Bellaflor (GMAIL_*)
+    python scripts/gmail_autorizar.py LAHACIENDA   # GMAIL_*_LAHACIENDA
+
+El mismo cliente OAuth (ID + secreto) sirve para las dos cuentas si ambas
+estan como usuarios de prueba / la app esta publicada; el refresh token si
+es distinto por cuenta.
 """
 
 import http.server
@@ -70,8 +81,12 @@ def _puerto_libre() -> int:
 
 
 def main() -> int:
-    client_id = (os.getenv("GMAIL_CLIENT_ID") or input("GMAIL_CLIENT_ID: ")).strip()
-    client_secret = (os.getenv("GMAIL_CLIENT_SECRET") or input("GMAIL_CLIENT_SECRET: ")).strip()
+    cuenta = (sys.argv[1].strip().upper() if len(sys.argv) > 1 else "")
+    s = f"_{cuenta}" if cuenta else ""
+    print(f"\nCuenta remitente: {cuenta or 'BELLAFLOR (por defecto)'}  ->  variables GMAIL_*{s}")
+    print("En el navegador, inicie sesion con la cuenta de Gmail que va a ENVIAR como esa cuenta.\n")
+    client_id = (os.getenv(f"GMAIL_CLIENT_ID{s}") or input(f"GMAIL_CLIENT_ID{s}: ")).strip()
+    client_secret = (os.getenv(f"GMAIL_CLIENT_SECRET{s}") or input(f"GMAIL_CLIENT_SECRET{s}: ")).strip()
     if not client_id or not client_secret:
         print("Faltan el ID de cliente y/o el secreto.")
         return 1
@@ -135,10 +150,11 @@ def main() -> int:
     print("\n" + "=" * 68)
     print("Agregue estas lineas a backend/.env (y a las variables de Render):")
     print("=" * 68)
-    print(f"GMAIL_CLIENT_ID={client_id}")
-    print(f"GMAIL_CLIENT_SECRET={client_secret}")
-    print(f"GMAIL_REFRESH_TOKEN={refresh}")
-    print("GMAIL_USER=<la direccion que acaba de autorizar>")
+    print(f"GMAIL_CLIENT_ID{s}={client_id}")
+    print(f"GMAIL_CLIENT_SECRET{s}={client_secret}")
+    print(f"GMAIL_REFRESH_TOKEN{s}={refresh}")
+    print(f"GMAIL_USER{s}=<la direccion que acaba de autorizar>")
+    print(f"MAIL_FROM_NAME{s}=<nombre visible del remitente>")
     print("=" * 68)
     print("\nNo comparta estos valores ni los suba al repositorio.")
     return 0
