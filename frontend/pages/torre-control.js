@@ -222,8 +222,12 @@ async function abrirCorreo(ic) {
       `Sale desde: ${p.remitente ? `${p.remitente_nombre} <${p.remitente}>` : `cuenta ${p.cuenta === "LAHACIENDA" ? "La Hacienda" : "Bellaflor"} (sin configurar)`}`;
     $("#correoPara").value = (p.destinatarios || []).join(", ");
     const avisos = [];
+    if (p.origen_correo === "cliente") avisos.push(
+      `La floristería destino (${p.ship_to}) no tiene correo en Clientes: se usó el del cliente general ${p.cliente}.`);
     if (!p.destinatarios.length) avisos.push(
-      `El cliente no tiene correo registrado. Escríbalo arriba para este envío, o cárguelo en la pestaña Clientes (campo Email) para que salga solo la próxima vez.`);
+      `Sin correo registrado para la floristería destino (${p.ship_to || "—"}) ni para ${p.cliente}. ` +
+      `Escríbalo arriba para este envío, o cárguelo en la pestaña Clientes (campo Email) para que salga solo la próxima vez.` +
+      (p.destinos_sin_registro.length ? ` Sin registro en Clientes: ${p.destinos_sin_registro.join(", ")}.` : ""));
     if (p.pedidos_sin_tracking.length) avisos.push(
       `Pedido(s) sin tracking todavía en el manifiesto: ${p.pedidos_sin_tracking.join(", ")}.`);
     if (p.trackings.some((t) => t.courier === "FEDEX")) avisos.push(

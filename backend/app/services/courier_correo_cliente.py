@@ -76,6 +76,18 @@ _CORREOS_CLIENTE = """
     )
 """
 
+# La FLORISTERIA DESTINO (Ship to): el sub-cliente DST-... de ese nombre
+# Dartis cuyo destinatario (o nombre) coincide con dartis_ventas.destinatario
+# de la factura. Decision del usuario (2026-12-17): el correo es para el
+# destino; si el destino no tiene correo, se cae al cliente generico.
+_CORREOS_DESTINO = """
+    SELECT customer_name, email FROM customers
+    WHERE active
+      AND LOWER(TRIM(dartis_name)) = LOWER(TRIM(:cliente))
+      AND COALESCE(TRIM(destinatario), '') <> ''
+      AND (LOWER(TRIM(destinatario)) = ANY(:destinos) OR LOWER(TRIM(customer_name)) = ANY(:destinos))
+"""
+
 _ULTIMO_ENVIO = """
     SELECT enviado_at, destinatarios FROM courier_correos_cliente
     WHERE id_comercializadora = :ic ORDER BY enviado_at DESC LIMIT 1
@@ -105,8 +117,14 @@ def datos(ic: int) -> dict | None:
         pedidos = sorted({l["id_pedido"] for l in lineas})
         conciliacion = [dict(r) for r in conn.execute(
             text(_BULTOS), {"pedidos": pedidos}).mappings()]
+        cliente = lineas[0]["cliente"]
+        destinos_venta = sorted({" ".join(l["destinatario"].lower().split())
+                                 for l in lineas if l["destinatario"]})
+        destinos = [dict(r) for r in conn.execute(
+            text(_CORREOS_DESTINO), {"cliente": cliente, "destinos": destinos_venta}).mappings()
+        ] if destinos_venta else []
         clientes = [dict(r) for r in conn.execute(
-            text(_CORREOS_CLIENTE), {"cliente": lineas[0]["cliente"]}).mappings()]
+            text(_CORREOS_CLIENTE), {"cliente": cliente}).mappings()]
         ultimo = conn.execute(text(_ULTIMO_ENVIO), {"ic": ic}).mappings().first()
 
     # --- tallos por finca + producto -------------------------------------
@@ -139,8 +157,21 @@ def datos(ic: int) -> dict | None:
 
     couriers = sorted({_normalizar_courier(l["agencia_carga"]) for l in lineas})
     destinatarios_venta = sorted({l["destinatario"] for l in lineas if l["destinatario"]})
-    correos = mailer.normalizar([c for cl in clientes for c in _correos(cl["email"])])
-    sin_correo = sorted({cl["customer_name"] for cl in clientes if not _correos(cl["email"])})
+    # Primero la floristeria destino; si ninguna tiene correo, el cliente general.
+    correos_destino = mailer.normalizar([c for x in destinos for c in _correos(x["email"])])
+    correos_cliente = mailer.normalizar([c for x in clientes for c in _correos(x["email"])])
+    if correos_destino:
+        correos, origen = correos_destino, "destino"
+    elif correos_cliente:
+        correos, origen = correos_cliente, "cliente"
+    else:
+        correos, origen = [], None
+    # Para el aviso del modal: que registros existen pero sin correo, y que
+    # Ship to no tiene ningun registro DST-... en customers.
+    sin_correo = sorted({x["customer_name"] for x in destinos + clientes if not _correos(x["email"])})
+    con_registro = {" ".join((x["customer_name"] or "").lower().split()) for x in destinos}
+    destinos_sin_registro = [d for d in destinatarios_venta
+                             if " ".join(d.lower().split()) not in con_registro]
 
     return {
         "id_comercializadora": ic,
@@ -156,7 +187,9 @@ def datos(ic: int) -> dict | None:
         "total_cajas": round(sum(cajas_pedido.values())),
         "trackings": trackings,
         "destinatarios": correos,
+        "origen_correo": origen,  # "destino" | "cliente" | None
         "clientes_sin_correo": sin_correo,
+        "destinos_sin_registro": destinos_sin_registro,
         "ultimo_envio": dict(ultimo) if ultimo else None,
     }
 
