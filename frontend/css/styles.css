@@ -2291,6 +2291,81 @@ body[data-page="dashboard"] .content { padding: 34px 38px 48px; max-width: 1600p
   cursor: pointer;
 }
 
+/* Filtros desplegables con checklist (Agrocalidad vs Ventas vs VUE) */
+.ag-filtros-ms {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.ag-filtros-ms .ag-hint { margin-left: auto; }
+.ag-ms { position: relative; }
+.ag-ms-btn {
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  color: var(--text);
+  cursor: pointer;
+}
+.ag-ms-btn:hover,
+.ag-ms-btn[aria-expanded="true"] { border-color: var(--primary); }
+.ag-ms-cuenta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ag-ms-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 220px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 10px 12px;
+}
+.ag-ms-panel[hidden] { display: none; }
+.ag-ms-buscar {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-bottom: 6px;
+}
+.ag-ms-acciones {
+  display: flex;
+  gap: 12px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}
+.ag-ms-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.ag-ms-lista label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ag-ms-lista label[hidden] { display: none; }
+
 .badge-amber { background: #fff8e6; color: #8a6800; }
 
 /* Verificación diaria de despachos contra Agrocalidad */

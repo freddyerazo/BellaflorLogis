@@ -537,6 +537,113 @@ const ETIQUETA = {
   sin_requisitos: { txt: "sin requisitos publicados", clase: "badge-gray" },
 };
 
+/* ─── Filtros desplegables con checklist ──────────────────────────────────
+   Mismo patrón que "Estado courier" en Fedex-Ups See. Se guarda lo DESMARCADO
+   (no lo marcado) para que un valor nuevo que aparezca al cambiar la ventana o
+   recargar entre marcado por defecto, y para que la selección sobreviva a los
+   re-render de la sección. */
+const excluidos = {};
+
+const pasaFiltro = (clave, valor) => !excluidos[clave]?.has(String(valor ?? ""));
+
+function textoCuenta(clave, total) {
+  const n = total - (excluidos[clave]?.size || 0);
+  return n >= total ? "todos" : `${n}/${total}`;
+}
+
+function checklistHTML(clave, titulo, valores, etiqueta = (v) => v) {
+  const ex = (excluidos[clave] ??= new Set());
+  /* Un valor excluido que ya no existe en los datos no debe descontar. */
+  for (const v of [...ex]) if (!valores.includes(v)) ex.delete(v);
+  return `
+    <div class="ag-ms" data-clave="${esc(clave)}" data-total="${valores.length}">
+      <button type="button" class="ag-ms-btn" aria-haspopup="true" aria-expanded="false">
+        ${esc(titulo)} <span class="ag-ms-cuenta">${textoCuenta(clave, valores.length)}</span> ▾
+      </button>
+      <div class="ag-ms-panel" hidden>
+        ${valores.length > 8 ? `<input type="search" class="ag-ms-buscar" placeholder="Buscar…">` : ""}
+        <div class="ag-ms-acciones">
+          <button type="button" class="btn-link" data-accion="todos">Todos</button>
+          <button type="button" class="btn-link" data-accion="ninguno">Ninguno</button>
+        </div>
+        <div class="ag-ms-lista">
+          ${valores.map((v) => `
+            <label><input type="checkbox" value="${esc(v)}"${ex.has(v) ? "" : " checked"}>
+              ${esc(etiqueta(v) || "—")}</label>`).join("")}
+        </div>
+      </div>
+    </div>`;
+}
+
+/* Conecta los checklists de un contenedor; alCambiar repinta solo la tabla. */
+function activarChecklists(contenedor, alCambiar) {
+  contenedor.querySelectorAll(".ag-ms").forEach((ms) => {
+    const clave = ms.dataset.clave;
+    const total = Number(ms.dataset.total);
+    const btn = ms.querySelector(".ag-ms-btn");
+    const panel = ms.querySelector(".ag-ms-panel");
+    const cuenta = ms.querySelector(".ag-ms-cuenta");
+    const ex = excluidos[clave];
+    const refrescar = () => { cuenta.textContent = textoCuenta(clave, total); alCambiar(); };
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const abrir = panel.hidden;
+      document.querySelectorAll(".ag-ms-panel").forEach((p) => { p.hidden = true; });
+      panel.hidden = !abrir;
+      btn.setAttribute("aria-expanded", String(abrir));
+      if (abrir) panel.querySelector(".ag-ms-buscar")?.focus();
+    });
+    panel.addEventListener("click", (e) => e.stopPropagation());
+
+    panel.querySelectorAll('input[type="checkbox"]').forEach((cb) =>
+      cb.addEventListener("change", () => {
+        if (cb.checked) ex.delete(cb.value); else ex.add(cb.value);
+        refrescar();
+      }));
+
+    /* Todos/Ninguno actúan solo sobre lo visible tras la búsqueda. */
+    panel.querySelectorAll("[data-accion]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const marcar = b.dataset.accion === "todos";
+        panel.querySelectorAll(".ag-ms-lista label").forEach((l) => {
+          if (l.hidden) return;
+          const cb = l.querySelector("input");
+          cb.checked = marcar;
+          if (marcar) ex.delete(cb.value); else ex.add(cb.value);
+        });
+        refrescar();
+      }));
+
+    panel.querySelector(".ag-ms-buscar")?.addEventListener("input", (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      panel.querySelectorAll(".ag-ms-lista label").forEach((l) => {
+        l.hidden = q && !l.textContent.toLowerCase().includes(q);
+      });
+    });
+  });
+}
+
+/* Vuelve a marcar todo en los checklists del contenedor, sin re-render. */
+function limpiarFiltros(contenedor) {
+  contenedor.querySelectorAll(".ag-ms").forEach((ms) => {
+    excluidos[ms.dataset.clave]?.clear();
+    ms.querySelectorAll('input[type="checkbox"]').forEach((cb) => { cb.checked = true; });
+    ms.querySelector(".ag-ms-cuenta").textContent = "todos";
+  });
+}
+
+document.addEventListener("click", () => {
+  document.querySelectorAll(".ag-ms-panel").forEach((p) => { p.hidden = true; });
+  document.querySelectorAll(".ag-ms-btn").forEach((b) => b.setAttribute("aria-expanded", "false"));
+});
+
+const valoresUnicos = (filas, fn) =>
+  [...new Set(filas.map((f) => String(fn(f) ?? "")))].sort((a, b) => a.localeCompare(b, "es"));
+
+const empresaCorta = (s) =>
+  String(s || "").replace(" CIA. LTDA.", "").replace(" CIA LTDA", "");
+
 async function cargarComparacion(forzar) {
   if (comparacion && !forzar) return;
   const caja = document.getElementById("compEstado");
@@ -621,6 +728,13 @@ function renderComparacion() {
       <label><input type="checkbox" class="comp-filtro" value="sin_requisitos"> sin requisitos publicados</label>
     </div>
 
+    <div class="ag-filtros-ms" id="compChecklists">
+      ${checklistHTML("comp_especie", "Especie", valoresUnicos(combos, (c) => c.especie))}
+      ${checklistHTML("comp_pais", "País", valoresUnicos(combos, (c) => c.pais))}
+      <button type="button" class="btn-link" id="compLimpiar">Limpiar filtros</button>
+      <span class="ag-hint" id="compConteo"></span>
+    </div>
+
     <div class="ag-tabla-scroll">
       <table class="cot-tabla" id="tablaComparacion">
         <thead>
@@ -636,6 +750,12 @@ function renderComparacion() {
 
   document.querySelectorAll(".comp-filtro").forEach((ch) =>
     ch.addEventListener("change", pintarFilas));
+  const compMs = document.getElementById("compChecklists");
+  activarChecklists(compMs, pintarFilas);
+  document.getElementById("compLimpiar").addEventListener("click", () => {
+    limpiarFiltros(compMs);
+    pintarFilas();
+  });
   const btn = document.getElementById("btnConsultarPendientes");
   if (btn) btn.addEventListener("click", () => consultarPendientes(sinCon));
   const btnC = document.getElementById("btnCancelarPendientes");
@@ -656,8 +776,15 @@ function tarjeta(n, etiqueta, usd, clase) {
 function pintarFilas() {
   const activos = new Set(
     [...document.querySelectorAll(".comp-filtro:checked")].map((c) => c.value));
-  const filas = (comparacion.combinaciones || []).filter((c) => activos.has(estadoDe(c)));
+  const todas = comparacion.combinaciones || [];
+  const filas = todas.filter((c) => activos.has(estadoDe(c))
+    && pasaFiltro("comp_especie", c.especie) && pasaFiltro("comp_pais", c.pais));
   const tbody = document.getElementById("compFilas");
+  const conteo = document.getElementById("compConteo");
+  if (conteo) {
+    const usd = filas.reduce((a, c) => a + Number(c.dolares || 0), 0);
+    conteo.textContent = `Mostrando ${filas.length} de ${todas.length} · ${$dinero(usd)}`;
+  }
 
   if (!filas.length) {
     tbody.innerHTML = `<tr><td colspan="7" class="empty">Nada que mostrar con estos filtros</td></tr>`;
@@ -860,6 +987,21 @@ function renderVerificacion() {
       <label><input type="checkbox" id="soloAlertas" checked> Ver solo las alertas</label>
     </div>
 
+    <div class="ag-filtros-ms" id="verifChecklists">
+      ${checklistHTML("verif_fecha", "Fecha", valoresUnicos(filas, (f) => f.fecha))}
+      ${checklistHTML("verif_empresa", "Empresa", valoresUnicos(filas, (f) => f.empresa), empresaCorta)}
+      ${checklistHTML("verif_pais", "País", valoresUnicos(filas, (f) => f.pais))}
+      ${checklistHTML("verif_especie", "Especie", valoresUnicos(filas, (f) => f.especie))}
+      ${checklistHTML("verif_agro", "Agrocalidad",
+        Object.keys(ETIQUETA).filter((k) => filas.some((f) => estadoVerif(f) === k)),
+        (k) => ETIQUETA[k].txt)}
+      ${checklistHTML("verif_vue", "VUE",
+        Object.keys(ETIQUETA_VUE).filter((k) => filas.some((f) => vueVerif(f) === k)),
+        (k) => ETIQUETA_VUE[k].txt)}
+      <button type="button" class="btn-link" id="verifLimpiar">Limpiar filtros</button>
+      <span class="ag-hint" id="verifConteo"></span>
+    </div>
+
     <div class="ag-tabla-scroll">
       <table class="cot-tabla">
         <thead>
@@ -881,6 +1023,12 @@ function renderVerificacion() {
     .addEventListener("click", () => cargarVerificacion(true));
   document.getElementById("soloAlertas")
     .addEventListener("change", pintarVerifFilas);
+  const verifMs = document.getElementById("verifChecklists");
+  activarChecklists(verifMs, pintarVerifFilas);
+  document.getElementById("verifLimpiar").addEventListener("click", () => {
+    limpiarFiltros(verifMs);
+    pintarVerifFilas();
+  });
   const btnRes = document.getElementById("btnResolverAlertas");
   if (btnRes) btnRes.addEventListener("click", () =>
     consultarPendientes(alertas.filter((a) => a.id_producto_agrocalidad)));
@@ -888,10 +1036,27 @@ function renderVerificacion() {
   pintarVerifFilas();
 }
 
+/* Estado Agrocalidad y VUE de una fila de verificación: los usan la tabla y
+   los filtros, así que viven en un solo lugar. */
+const estadoVerif = estadoDe;
+const vueVerif = (f) => (ETIQUETA_VUE[f.vue_estado] ? f.vue_estado : "sin_datos");
+
 function pintarVerifFilas() {
   const solo = document.getElementById("soloAlertas")?.checked;
-  const filas = (verificacion.filas || []).filter((f) => !solo || f.alerta);
+  const todas = verificacion.filas || [];
+  const filas = todas.filter((f) => (!solo || f.alerta)
+    && pasaFiltro("verif_fecha", f.fecha)
+    && pasaFiltro("verif_empresa", f.empresa)
+    && pasaFiltro("verif_pais", f.pais)
+    && pasaFiltro("verif_especie", f.especie)
+    && pasaFiltro("verif_agro", estadoVerif(f))
+    && pasaFiltro("verif_vue", vueVerif(f)));
   const tbody = document.getElementById("verifFilas");
+  const conteo = document.getElementById("verifConteo");
+  if (conteo) {
+    const usd = filas.reduce((a, f) => a + Number(f.dolares || 0), 0);
+    conteo.textContent = `Mostrando ${filas.length} de ${todas.length} · ${$dinero(usd)}`;
+  }
 
   if (!filas.length) {
     tbody.innerHTML = `<tr><td colspan="9" class="empty">Nada que mostrar</td></tr>`;
@@ -900,10 +1065,8 @@ function pintarVerifFilas() {
 
   tbody.innerHTML = filas.map((f, i) => {
     const vs = f.variedades || [];
-    const estado = !f.id_producto_agrocalidad ? "sin_mapeo"
-      : (f.alerta ? "sin_consultar" : "con_requisitos");
-    const et = ETIQUETA[estado];
-    const ev = ETIQUETA_VUE[f.vue_estado] || ETIQUETA_VUE.sin_datos;
+    const et = ETIQUETA[estadoVerif(f)];
+    const ev = ETIQUETA_VUE[vueVerif(f)];
     /* Un bouquet puede traer 125 variedades: se muestran las primeras y el
        resto se despliega, para que la fila siga siendo legible. */
     const visibles = vs.slice(0, 4).map(esc).join(", ");
@@ -912,7 +1075,7 @@ function pintarVerifFilas() {
     return `
       <tr>
         <td>${esc(f.fecha)}</td>
-        <td class="ag-sub">${esc(String(f.empresa || "").replace(" CIA. LTDA.", "").replace(" CIA LTDA", ""))}</td>
+        <td class="ag-sub">${esc(empresaCorta(f.empresa))}</td>
         <td>${esc(f.pais)}</td>
         <td><b>${esc(f.especie)}</b></td>
         <td class="verif-vars">
